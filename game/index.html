@@ -101,6 +101,10 @@ button{font-family:inherit;cursor:pointer}
 .howto b{color:#ffd9a0;display:block;font-size:16px;margin-bottom:5px}
 #decklist{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 #decklist span{background:#2c1e44;border:1px solid #8a6a3f;border-radius:999px;padding:5px 12px;font-size:14px}
+#threat{position:absolute;left:50%;top:152px;transform:translateX(-50%);z-index:7;display:none;gap:8px}
+#threat .tpill{background:rgba(20,8,18,.88);border:1.5px solid rgba(255,190,110,.65);border-radius:999px;padding:5px 14px;font-size:14.5px;font-weight:bold;color:#ffe2b8;box-shadow:0 6px 18px rgba(0,0,0,.5)}
+#threat .tpill.danger{border-color:#ff7a6b;color:#ffb3a3}
+#threat .tpill.combo{border-color:#ffb340;color:#ffd166}
 @media(max-width:1100px){.card{width:138px;height:196px}.card .art{height:62px;font-size:42px}#log{display:none}}
 </style></head><body>
 <div id="app">
@@ -119,6 +123,7 @@ button{font-family:inherit;cursor:pointer}
 <button class="iconbtn" id="btnSound">🔊</button><button class="iconbtn" id="btnHelp">? Help</button></div>
 <div id="stage">
 <div id="banner"><h1 id="bannerTitle"></h1><p id="bannerSub"></p></div>
+<div id="threat"></div>
 <div id="log"></div>
 <div id="hero"></div><div id="enemies"></div>
 <div id="potions"></div>
@@ -133,7 +138,7 @@ button{font-family:inherit;cursor:pointer}
 <div class="overlay" id="titleScreen"><div class="panel">
 <h2>ASHEN SPIRE</h2><p class="sub">A roguelike deckbuilder. Climb eight floors of a burning tower: read every enemy <b>intent</b>, spend your <b>energy</b> wisely, draft a stronger deck after each fight — and face the Ashen Warden at the top. Death ends the run.</p>
 <div class="howto"><div><b>🂠 Play cards</b>Click a card (or press 1–9). Attacks aim at an enemy when several stand before you.</div>
-<div><b>👁 Read intents</b>The badge over each enemy shows exactly what it will do next. Block, weaken, or kill it first.</div>
+<div><b>👁 Read intents</b>The badge over each enemy shows exactly what it will do next, and the threat bar totals the incoming damage after your Block. Block, weaken, or kill it first. Play 3 cards in a turn to ignite the 🔥 Ember Combo: +2 damage from the third card on.</div>
 <div><b>🗺 Choose your path</b>Elites guard relics, rests heal or upgrade, shops sell power. Every floor is a choice.</div></div>
 <button class="bigbtn" id="btnStart">▶ Begin the climb</button>
 <p class="sub" style="font-size:13px">Keyboard: 1–9 play card · E end turn · D deck · M map · Esc close</p>
@@ -283,6 +288,18 @@ function intentText(e){const m=e.intent;if(!m)return'';
  if(m.t==='block')return `<small>Intent: defend</small>🛡 ${m.v}`;
  if(m.t==='buff')return `<small>Intent: buff</small>💪 ${m.label||''} +${m.v}`;
  return `<small>Intent: debuff</small>☠ ${m.label||''}`}
+function incomingDamage(){const C=G.combat;if(!C)return 0;let total=0;
+ for(const e of C.enemies){if(e.hp<=0||!e.intent||e.intent.t!=='atk')continue;
+  let v=Math.max(0,e.intent.v+e.str);if(e.weak>0)v-=Math.floor(v*.25);
+  total+=v*(e.intent.hits||1)}
+ if(C.hero.vuln>0)total=Math.floor(total*1.5);
+ return Math.max(0,total-C.hero.block)}
+function renderThreat(){const el=$('threat'),C=G.combat;
+ if(!C||G.over){el.style.display='none';return}
+ const inc=incomingDamage(),combo=C.combo||0;
+ el.style.display='flex';
+ el.innerHTML=`<span class="tpill${inc>0?' danger':''}">⚔ Incoming ${inc}${C.hero.block?` · 🛡 Block ${C.hero.block}`:''}</span>`+
+  `<span class="tpill combo">🔥 Ember Combo ${'●'.repeat(Math.min(combo,5))}${'○'.repeat(Math.max(0,3-Math.min(combo,3)))} ${combo>=2?'+2 dmg armed':'3rd card +2 dmg'}</span>`}
 function render(){
  $('tHp').textContent=`${Math.max(0,G.hp)}/${G.maxHp}`;
  $('tFloor').textContent=Math.min(8,G.floor+1);$('tGold').textContent=G.gold;$('tDeck').textContent=G.deck.length;
@@ -298,7 +315,7 @@ function render(){
    <div class="nameplate">${e.name}</div>${hpBar(e.hp,e.maxHp)}<div class="statusrow">${statusChips(e)}</div>`;
   d.onclick=()=>{if(C.selected!==null&&e.hp>0)playCard(C.selected,e)};
   ew.appendChild(d)}
- renderHand();renderPotions();
+ renderHand();renderPotions();renderThreat();
  $('endturn').disabled=!C||C.busy||G.over;
  $('endturn').style.display=C?'block':'none';
 }
@@ -343,7 +360,7 @@ function startCombat(kind){
  else foes=shuffle([spawn(pick(['golem','cultist','wraith'])),spawn(pick(['hound','imp','wraith']))]);
  for(const e of foes)if(!e.boss&&!e.elite){e.hp+=f*2;e.maxHp+=f*2}
  G.combat={kind,enemies:foes,draw:shuffle(G.deck.map(c=>({...c}))),hand:[],discard:[],exhaust:[],
-  energy:3,turn:0,busy:false,selected:null,
+  energy:3,turn:0,busy:false,selected:null,combo:0,
   hero:{block:0,str:G.relics.includes('ring')?1:0,vuln:0,weak:0,ember:0,blockEachTurn:0}};
  G.screen='combat';show(null);
  banner(kind==='boss'?'THE ASHEN WARDEN':kind==='elite'?'ELITE GUARDIAN':`Floor ${f+1}`,
@@ -356,7 +373,7 @@ function drawCards(n){const C=G.combat;
  for(let i=0;i<n;i++){if(!C.draw.length){if(!C.discard.length)break;
    C.draw=shuffle(C.discard);C.discard=[];logMsg('♻ Discard shuffled into draw pile.')}
   if(C.hand.length<10)C.hand.push(C.draw.pop())}}
-function startTurn(first=false){const C=G.combat;C.turn++;
+function startTurn(first=false){const C=G.combat;C.turn++;C.combo=0;
  C.hero.block=0;
  if(C.hero.blockEachTurn)C.hero.block+=C.hero.blockEachTurn;
  C.energy=3+(first&&G.relics.includes('lantern')?1:0);
@@ -391,10 +408,12 @@ function tryPlay(i){const C=G.combat;if(!C||C.busy||G.over)return;
  playCard(i,aliveEnemies()[0])}
 function playCard(i,target){const C=G.combat,c=C.hand[i];if(!c)return;
  const d=CARDS[c.id],f=fxOf(c);C.energy-=d.cost;C.hand.splice(i,1);C.selected=null;
+ C.combo=(C.combo||0)+1;const comboBonus=C.combo>=3?2:0;
+ if(comboBonus)logMsg(`🔥 Ember Combo ×${C.combo}: +2 damage!`);
  logMsg(`🂠 You play ${d.name}${c.up?'+':''}.`);beep(520,.07);
  const targets=f.aoe?aliveEnemies():(target?[target]:[]);
  if(f.dmg)for(const e of [...targets])for(let h=0;h<(f.hits||1);h++){
-   let raw=f.dmg+C.hero.str;if(f.bonusWeak&&e.weak>0)raw+=f.bonusWeak;
+   let raw=f.dmg+C.hero.str+comboBonus;if(f.bonusWeak&&e.weak>0)raw+=f.bonusWeak;
    if(C.hero.weak>0)raw=Math.floor(raw*.75);damageEnemy(e,raw)}
  if(f.vuln)for(const e of targets){e.vuln+=f.vuln;logMsg(`🎯 ${e.name} is Vulnerable ${e.vuln}.`)}
  if(f.weak)for(const e of (f.aoe?aliveEnemies():targets)){e.weak+=f.weak;logMsg(`🪢 ${e.name} is Weak ${e.weak}.`)}
@@ -633,12 +652,12 @@ if(shot){audioOn=false;$('btnSound').textContent='🔇';
   G.maxHp=84;G.hp=63;G.deck.push(mkCard('execute'),mkCard('meteor'),mkCard('aegis'),mkCard('rend'));
   G.deck[0].up=true;render();startCombat('boss');
   G.combat.hand=[mkCard('execute'),mkCard('guard'),mkCard('rend'),mkCard('kindle'),mkCard('meteor')];
-  G.combat.hero.block=8;G.combat.enemies[0].ember=4;G.combat.enemies[0].vuln=2;render()}
+  G.combat.hero.block=8;G.combat.combo=2;G.combat.enemies[0].ember=4;G.combat.enemies[0].vuln=2;render()}
  else{/* combat cover */startRun();G.floor=2;G.gold=137;G.relics=['ring','boots'];G.hp=61;
   G.deck.push(mkCard('rend'),mkCard('whirl'),mkCard('bulwark'));render();
   G.combat={kind:'battle',enemies:[spawn('golem'),spawn('cultist')],
    draw:G.deck.slice(5).map(c=>({...c})),hand:[],discard:[mkCard('strike'),mkCard('guard')],
-   exhaust:[],energy:3,turn:2,busy:false,selected:null,
+   exhaust:[],energy:3,turn:2,busy:false,selected:null,combo:2,
    hero:{block:9,str:2,vuln:0,weak:0,ember:0,blockEachTurn:0}};
   G.combat.enemies[0].hp=34;G.combat.enemies[0].ember=3;G.combat.enemies[0].vuln=2;
   G.combat.enemies[1].hp=24;G.combat.enemies[1].weak=1;
